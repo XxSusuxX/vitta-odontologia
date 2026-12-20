@@ -1,0 +1,34 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: #fbf7ef;
+  color: #0a2724;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow-x: hidden;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: 3px solid #4db3a1;
+  outline-offset: 2px;
+}
+
+@media print {
+  header,
+  nav,
+  button {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+  }
+}
