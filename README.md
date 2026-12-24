@@ -31,11 +31,19 @@ Nenhum dado real de saúde deve ser inserido nesta demonstração.
 ## Arquitetura da demonstração pública
 
 - **Stack**: Next.js (App Router) + TypeScript + Tailwind CSS.
-- **Sem backend externo**: todo o estado vive em `localStorage`
-  (chave `vitta-odontologia-demo-v1`), com seed fictício na primeira visita e
-  botão **"Restaurar dados da demonstração"** no admin. Cada visitante tem a
-  sua própria sandbox; nada é enviado para servidor nenhum e nenhum dado de
-  um visitante aparece para outro.
+- **Banco (Supabase) em leitura**: tratamentos, profissionais e
+  configurações são lidos do mesmo projeto Supabase do Brasa Burger, das
+  tabelas com prefixo `vitta_` (`lib/supabase.ts`, REST com `fetch`, sem
+  SDK). Se o banco estiver vazio/fora do ar ou o SQL ainda não tiver sido
+  rodado, o site segue com o seed local sem quebrar. URL e publishable key
+  (pública por design, protegida pelo RLS) são padrão no código;
+  `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+  sobrescrevem. A service_role/secret key nunca entra no navegador.
+- **Restante na sandbox**: pacientes, agenda, planos, financeiro e recalls
+  ainda vivem em `localStorage` (chave `vitta-odontologia-demo-v1`), com
+  seed fictício e botão **"Restaurar dados da demonstração"** no admin.
+  Edições do admin em tratamentos/profissionais/configurações são locais
+  nesta fase e voltam ao conteúdo do banco na próxima abertura.
 - O admin é aberto de propósito, rotulado como demonstração, para o visitante
   do portfólio explorar o sistema. Não há login real nesta versão.
 
@@ -49,7 +57,9 @@ components/   Site.tsx (institucional + agendamento + gerenciar consulta)
                          relatórios, configurações)
               ui.tsx (componentes e estilos compartilhados)
 lib/          types.ts (modelo de dados), seed.ts (dados fictícios),
+              supabase.ts (leitura vitta_* do banco + mapeamento),
               utils.ts (disponibilidade, conflitos, datas, moeda, CSV)
+supabase/     vitta.sql (tabelas vitta_* + RLS + seed demo, aditivo)
 ```
 
 ## Como rodar localmente
@@ -83,6 +93,29 @@ npm run start
    (vale só para a sua sandbox) ou no seed (`lib/seed.ts`,
    `settings.whatsapp`) para o número comercial que deve receber os testes
    dos visitantes do portfólio.
+
+## Banco de dados (Supabase) — o que falta ligar
+
+1. **Rodar `supabase/vitta.sql`** no SQL Editor do projeto (o mesmo do
+   Brasa; o script é aditivo, só cria tabelas `vitta_*` e não toca nas
+   tabelas do outro sistema). Isso cria tratamentos, profissionais,
+   consultórios, pacientes, consultas, lista de espera, planos/orçamentos
+   (itens do odontograma em jsonb), recebíveis, recalls, convênios,
+   configurações, bloqueios e perfis, com RLS: leitura pública só de
+   tratamentos/profissionais/configurações; agendamento público com insert
+   controlado; paciente consulta/cancela a própria consulta por RPC com
+   código + telefone; dado clínico/financeiro só para equipe logada.
+   O seed do SQL é o conteúdo fictício atual, rotulado demonstrativo.
+2. **Supabase Auth** para a equipe (recepção/dentista/admin em
+   `vitta_profiles`; perfil novo nasce `pendente` e o admin promove) e
+   fechamento do admin demo aberto.
+3. **Escrita**: agendamento online gravando em `vitta_appointments`
+   (com disponibilidade/conflito validados no servidor), admin editando o
+   banco e agenda em tempo real (Realtime já previsto no SQL).
+
+> **LGPD**: enquanto a demo pública estiver aberta, **não insira paciente
+> real** — nem no site, nem no banco. Dado de saúde só entra com login da
+> equipe, autorização no servidor e as medidas do caminho de produção.
 
 ## Caminho de produção (clínica real)
 

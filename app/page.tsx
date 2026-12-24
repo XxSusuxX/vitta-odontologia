@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DB } from "@/lib/types";
 import { seedDB } from "@/lib/seed";
+import { fetchSupabaseClinic, mergeSettings } from "@/lib/supabase";
 import Site from "@/components/Site";
 import Admin from "@/components/Admin";
 
@@ -29,6 +30,30 @@ export default function Home() {
     }
     setDbState(seedDB());
   }, []);
+
+  // Banco (Supabase, tabelas vitta_*): tratamentos, profissionais e
+  // configurações vêm do banco quando houver dados; falha/vazio mantém o
+  // seed local. Pacientes/agenda/financeiro seguem na sandbox nesta fase.
+  const clinicFetched = useRef(false);
+  useEffect(() => {
+    if (!db || clinicFetched.current) return;
+    clinicFetched.current = true;
+    const fallbackChairId = db.chairs[0]?.id ?? "cadeira1";
+    fetchSupabaseClinic(fallbackChairId).then((clinic) => {
+      if (!clinic) return;
+      setDbState((current) =>
+        current
+          ? {
+              ...current,
+              treatments: clinic.treatments,
+              professionals: clinic.professionals,
+              settings: mergeSettings(current.settings, clinic.settings),
+            }
+          : current,
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [db]);
 
   useEffect(() => {
     if (!db) return;
