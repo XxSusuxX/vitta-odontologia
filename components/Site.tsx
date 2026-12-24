@@ -21,6 +21,13 @@ import {
   STATUS_COLOR,
 } from "@/lib/utils";
 import { Badge, btnGhost, btnPrimary, btnSmall, cardCls, DemoBanner, Empty, Field, inputCls, SectionTitle } from "./ui";
+import {
+  cancelRemoteAppointment,
+  fetchRemoteAppointment,
+  insertOnlineAppointment,
+  insertWaitlistEntry,
+  type RemoteAppointment,
+} from "@/lib/supabase-booking";
 
 type SetDB = (updater: (db: DB) => DB) => void;
 
@@ -28,8 +35,8 @@ const HERO_IMG =
   "https://images.unsplash.com/photo-1588776814546-1ffcf47267a5?q=80&w=1600&auto=format&fit=crop";
 const CLINIC_IMGS = [
   {
-    src: "https://images.unsplash.com/photo-1622253692010-333f2da6031d?q=80&w=1000&auto=format&fit=crop",
-    alt: "Profissional de saúde sorrindo em ambiente clínico claro",
+    src: "https://images.unsplash.com/photo-1629909614456-6b1c5c94cecc?q=80&w=1000&auto=format&fit=crop",
+    alt: "Sala de espera clara de clínica odontológica, com sofás verde-azulados e balcão de recepção",
     label: "Recepção acolhedora",
   },
   {
@@ -407,6 +414,8 @@ function Booking({
   const [showPre, setShowPre] = useState(false);
   const [done, setDone] = useState<Appointment | null>(null);
   const [error, setError] = useState("");
+  const [errorWa, setErrorWa] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [waitName, setWaitName] = useState("");
   const [waitPhone, setWaitPhone] = useState("");
   const [waitPeriod, setWaitPeriod] = useState<"manha" | "tarde" | "qualquer">("qualquer");
@@ -441,8 +450,10 @@ function Booking({
     [db.settings.bookingWindowDays]
   );
 
-  const confirm = () => {
+  const confirm = async () => {
+    if (submitting) return;
     setError("");
+    setErrorWa(false);
     if (!treatment || !slot) return setError("Escolha tratamento, data e horário.");
     if (name.trim().length < 3) return setError("Informe seu nome completo.");
     if (onlyDigits(phone).length < 10) return setError("Informe um telefone/WhatsApp válido com DDD.");
@@ -480,8 +491,23 @@ function Booking({
       createdAt: todayISO(),
     };
 
+    // Grava primeiro no banco da clínica (vitta_appointments). Só reflete
+    // localmente depois da resposta OK — sem fingir sucesso offline/conflito.
+    setSubmitting(true);
+    const result = await insertOnlineAppointment(appt, appointmentCode);
+    setSubmitting(false);
+    if (!result.ok) {
+      if (result.kind === "conflict") {
+        setSlot(null);
+        setStep(2);
+      }
+      setErrorWa(result.kind !== "conflict");
+      return setError(result.message);
+    }
+    const saved: Appointment = { ...appt, code: result.code, savedOnline: true };
+
     setDB((d) => {
-      const existing = d.patients.find((p) => onlyDigits(p.phone) === appt.phone);
+      const existing = d.patients.find((p) => onlyDigits(p.phone) === saved.phone);
       const patientId = existing?.id ?? uid();
       const patients = existing
         ? d.patients
@@ -489,43 +515,48 @@ function Booking({
             ...d.patients,
             {
               id: patientId,
-              name: appt.patientName,
-              phone: appt.phone,
+              name: saved.patientName,
+              phone: saved.phone,
               email: "",
-              insuranceId: appt.insuranceId,
+              insuranceId: saved.insuranceId,
               notes: "Paciente criado pelo agendamento online (demo).",
               alerts: "",
               createdAt: todayISO(),
             },
           ];
-      return { ...d, patients, appointments: [...d.appointments, { ...appt, patientId }] };
+      return { ...d, patients, appointments: [...d.appointments, { ...saved, patientId }] };
     });
-    setDone(appt);
+    setDone(saved);
     toast("Consulta agendada com sucesso.");
   };
 
-  const joinWaitlist = () => {
+  const joinWaitlist = async () => {
+    if (submitting) return;
+    setError("");
+    setErrorWa(false);
     if (waitName.trim().length < 3 || onlyDigits(waitPhone).length < 10) {
       setError("Para entrar na lista de espera, informe nome e WhatsApp válido.");
       return;
     }
-    setDB((d) => ({
-      ...d,
-      waitlist: [
-        ...d.waitlist,
-        {
-          id: uid(),
-          name: waitName.trim(),
-          phone: onlyDigits(waitPhone),
-          treatmentId,
-          professionalId: professionalId === "any" ? null : professionalId,
-          preferredDate: date,
-          period: waitPeriod,
-          status: "aguardando" as const,
-          createdAt: todayISO(),
-        },
-      ],
-    }));
+    const entry = {
+      id: uid(),
+      name: waitName.trim(),
+      phone: onlyDigits(waitPhone),
+      treatmentId,
+      professionalId: professionalId === "any" ? null : professionalId,
+      preferredDate: date,
+      period: waitPeriod,
+      status: "aguardando" as const,
+      createdAt: todayISO(),
+    };
+    setSubmitting(true);
+    const result = await insertWaitlistEntry(entry);
+    setSubmitting(false);
+    if (!result.ok) {
+      setErrorWa(true);
+      return setError(result.message.replace("Sua consulta NÃO foi agendada", "Você NÃO entrou na lista de espera"));
+    }
+    setDB((d) => ({ ...d, waitlist: [...d.waitlist, entry] }));
     toast("Você entrou na lista de espera. A clínica te chama se liberar horário.");
     setWaitName("");
     setWaitPhone("");
@@ -583,6 +614,16 @@ function Booking({
       {error && (
         <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700" role="alert">
           {error}
+          {errorWa && (
+            <a
+              className="mt-2 block font-black text-vitta-800 underline"
+              href={waLink(db.settings.whatsapp, "Olá, Vitta Odontologia! Tentei agendar online e não consegui. Podem me ajudar? (demonstração)")}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Chamar a clínica no WhatsApp
+            </a>
+          )}
         </div>
       )}
 
@@ -665,7 +706,9 @@ function Booking({
                       </select>
                     </Field>
                     <div className="flex items-end">
-                      <button className={btnGhost + " w-full"} onClick={joinWaitlist}>Entrar na lista de espera</button>
+                      <button className={btnGhost + " w-full"} onClick={joinWaitlist} disabled={submitting}>
+                        {submitting ? "Enviando…" : "Entrar na lista de espera"}
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -793,7 +836,9 @@ function Booking({
             </div>
             <div className="flex flex-wrap gap-3">
               <button className={btnGhost} onClick={() => setStep(3)}>Voltar</button>
-              <button className={btnPrimary} onClick={confirm}>Confirmar agendamento</button>
+              <button className={btnPrimary} onClick={confirm} disabled={submitting}>
+                {submitting ? "Confirmando na agenda…" : "Confirmar agendamento"}
+              </button>
             </div>
           </div>
         )}
@@ -818,6 +863,8 @@ function Manage({
   const [code, setCode] = useState("");
   const [phone, setPhone] = useState("");
   const [foundId, setFoundId] = useState<string | null>(null);
+  const [remote, setRemote] = useState<RemoteAppointment | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [newDate, setNewDate] = useState(todayISO());
   const [rescheduling, setRescheduling] = useState(false);
@@ -825,21 +872,58 @@ function Manage({
   const appt = db.appointments.find((a) => a.id === foundId) ?? null;
   const treatment = appt ? db.treatments.find((t) => t.id === appt.treatmentId) : null;
   const pro = appt ? db.professionals.find((p) => p.id === appt.professionalId) : null;
+  const remoteTreatment = remote ? db.treatments.find((t) => t.id === remote.treatmentId) : null;
+  const remotePro = remote ? db.professionals.find((p) => p.id === remote.professionalId) : null;
 
-  const lookup = () => {
+  const lookup = async () => {
+    if (busy) return;
     setError("");
+    setRemote(null);
     const found = db.appointments.find(
       (a) =>
         a.code.toUpperCase() === code.trim().toUpperCase() &&
         onlyDigits(a.phone) === onlyDigits(phone)
     );
-    if (!found) {
-      setFoundId(null);
-      setError("Não encontramos consulta com esse código e telefone. Confira e tente de novo.");
+    if (found) {
+      setFoundId(found.id);
+      setNewDate(found.date >= todayISO() ? found.date : todayISO());
       return;
     }
-    setFoundId(found.id);
-    setNewDate(found.date >= todayISO() ? found.date : todayISO());
+    // Não está nesta sandbox (ex.: agendou em outro aparelho): consulta o
+    // banco pela RPC com código + telefone, sem ler a tabela direto.
+    setFoundId(null);
+    setBusy(true);
+    try {
+      const fromDb = await fetchRemoteAppointment(code, phone);
+      if (!fromDb) {
+        setError("Não encontramos consulta com esse código e telefone. Confira e tente de novo.");
+        return;
+      }
+      setRemote(fromDb);
+    } catch {
+      setError("Não foi possível consultar agora (sem conexão com o sistema da clínica). Tente de novo em instantes ou chame a clínica no WhatsApp.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelRemote = async () => {
+    if (!remote || busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      const cancelled = await cancelRemoteAppointment(remote.code, phone);
+      if (!cancelled) {
+        setError("Essa consulta não pôde ser cancelada online (talvez já encerrada ou muito perto do horário). Fale com a clínica no WhatsApp.");
+        return;
+      }
+      setRemote({ ...remote, status: "cancelada" });
+      toast("Consulta cancelada. O horário foi liberado na agenda.");
+    } catch {
+      setError("Não foi possível cancelar agora (sem conexão com o sistema da clínica). Sua consulta continua marcada — tente de novo ou chame a clínica no WhatsApp.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const canChange = useMemo(() => {
@@ -849,8 +933,26 @@ function Manage({
     return when.getTime() - Date.now() >= db.settings.cancelAdvanceHours * 3600_000;
   }, [appt, db.settings.cancelAdvanceHours]);
 
-  const cancel = () => {
-    if (!appt) return;
+  const cancel = async () => {
+    if (!appt || busy) return;
+    setError("");
+    // Consulta gravada no banco: cancela lá primeiro (RPC código+telefone).
+    // Se o banco não confirmar, não finge cancelamento local.
+    if (appt.savedOnline) {
+      setBusy(true);
+      try {
+        const cancelled = await cancelRemoteAppointment(appt.code, appt.phone);
+        if (!cancelled) {
+          setError("Essa consulta não pôde ser cancelada online (talvez já encerrada ou muito perto do horário). Fale com a clínica no WhatsApp.");
+          return;
+        }
+      } catch {
+        setError("Não foi possível cancelar agora (sem conexão com o sistema da clínica). Sua consulta continua marcada — tente de novo ou chame a clínica no WhatsApp.");
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
     setDB((d) => ({
       ...d,
       appointments: d.appointments.map((a) =>
@@ -900,7 +1002,9 @@ function Manage({
             {error}
           </div>
         )}
-        <button className={btnPrimary} onClick={lookup}>Buscar minha consulta</button>
+        <button className={btnPrimary} onClick={lookup} disabled={busy}>
+          {busy ? "Buscando…" : "Buscar minha consulta"}
+        </button>
       </div>
 
       {appt && (
@@ -919,14 +1023,17 @@ function Manage({
 
           {canChange ? (
             <div className="flex flex-wrap gap-3">
-              <button className={btnGhost} onClick={() => setRescheduling((v) => !v)}>
-                Remarcar
-              </button>
+              {!appt.savedOnline && (
+                <button className={btnGhost} onClick={() => setRescheduling((v) => !v)}>
+                  Remarcar
+                </button>
+              )}
               <button
                 className="inline-flex items-center justify-center rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700"
                 onClick={cancel}
+                disabled={busy}
               >
-                Cancelar consulta
+                {busy ? "Cancelando…" : "Cancelar consulta"}
               </button>
               <a
                 className={btnSmall}
@@ -948,7 +1055,13 @@ function Manage({
             </p>
           )}
 
-          {rescheduling && canChange && (
+          {appt.savedOnline && canChange && (
+            <p className="text-sm text-vitta-700">
+              Para remarcar esta consulta, cancele e agende de novo no horário desejado, ou fale com a clínica no WhatsApp.
+            </p>
+          )}
+
+          {rescheduling && canChange && !appt.savedOnline && (
             <div className="space-y-3 rounded-2xl bg-vitta-50 p-4">
               <Field label="Nova data">
                 <input
@@ -975,6 +1088,49 @@ function Manage({
                 </div>
               )}
             </div>
+          )}
+        </div>
+      )}
+
+      {remote && !appt && (
+        <div className={cardCls + " mt-5 space-y-4"}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-black text-vitta-950">{remoteTreatment?.name ?? "Consulta"}</h2>
+            <Badge tone={STATUS_COLOR[remote.status]}>{STATUS_LABEL[remote.status]}</Badge>
+          </div>
+          <div className="space-y-1.5 text-sm text-vitta-900">
+            <p><strong>Código:</strong> {remote.code}</p>
+            <p><strong>Paciente:</strong> {remote.patientName}</p>
+            <p><strong>Profissional:</strong> {remotePro?.name ?? "—"}</p>
+            <p><strong>Quando:</strong> {formatDateLong(remote.date)} às {minToTime(remote.startMin)}</p>
+            {remoteTreatment?.preCare && <p><strong>Antes da consulta:</strong> {remoteTreatment.preCare}</p>}
+          </div>
+          {["agendada", "confirmada"].includes(remote.status) ? (
+            <div className="flex flex-wrap gap-3">
+              <button
+                className="inline-flex items-center justify-center rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700"
+                onClick={cancelRemote}
+                disabled={busy}
+              >
+                {busy ? "Cancelando…" : "Cancelar consulta"}
+              </button>
+              <a
+                className={btnSmall}
+                target="_blank"
+                rel="noreferrer"
+                href={waLink(
+                  db.settings.whatsapp,
+                  `Olá, Vitta Odontologia! Sobre minha consulta ${remote.code} de ${formatDateBR(remote.date)} às ${minToTime(remote.startMin)}. (demonstração)`
+                )}
+              >
+                Falar com a clínica no WhatsApp
+              </a>
+              <p className="w-full text-sm text-vitta-700">
+                Para remarcar, cancele e agende de novo no horário desejado, ou fale com a clínica no WhatsApp.
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-vitta-700">Esta consulta já foi encerrada.</p>
           )}
         </div>
       )}

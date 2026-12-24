@@ -39,11 +39,23 @@ Nenhum dado real de saúde deve ser inserido nesta demonstração.
   (pública por design, protegida pelo RLS) são padrão no código;
   `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
   sobrescrevem. A service_role/secret key nunca entra no navegador.
-- **Restante na sandbox**: pacientes, agenda, planos, financeiro e recalls
-  ainda vivem em `localStorage` (chave `vitta-odontologia-demo-v1`), com
-  seed fictício e botão **"Restaurar dados da demonstração"** no admin.
-  Edições do admin em tratamentos/profissionais/configurações são locais
-  nesta fase e voltam ao conteúdo do banco na próxima abertura.
+- **Banco (Supabase) em escrita pública controlada**
+  (`lib/supabase-booking.ts`): confirmar agendamento online grava em
+  `vitta_appointments` (insert controlado pelo RLS; conflito de horário do
+  índice único por profissional/consultório volta como pedido de outro
+  horário; sem conexão, o site avisa que NÃO agendou e oferece o WhatsApp
+  demonstrativo — nunca finge sucesso). Lista de espera grava em
+  `vitta_waitlist`. "Minha consulta" busca/cancela no banco pelas RPCs
+  `vitta_get_appointment` / `vitta_cancel_appointment` (código + telefone),
+  sem leitura direta da tabela; consulta gravada online cancela no banco
+  antes de refletir localmente e, para remarcar, o caminho é cancelar e
+  agendar de novo (ou WhatsApp).
+- **Restante na sandbox**: pacientes, agenda do admin, planos, financeiro e
+  recalls ainda vivem em `localStorage` (chave
+  `vitta-odontologia-demo-v1`), com seed fictício e botão **"Restaurar
+  dados da demonstração"** no admin. Edições do admin em
+  tratamentos/profissionais/configurações são locais nesta fase e voltam
+  ao conteúdo do banco na próxima abertura.
 - O admin é aberto de propósito, rotulado como demonstração, para o visitante
   do portfólio explorar o sistema. Não há login real nesta versão.
 
@@ -58,6 +70,8 @@ components/   Site.tsx (institucional + agendamento + gerenciar consulta)
               ui.tsx (componentes e estilos compartilhados)
 lib/          types.ts (modelo de dados), seed.ts (dados fictícios),
               supabase.ts (leitura vitta_* do banco + mapeamento),
+              supabase-booking.ts (escrita pública: agendamento, lista de
+              espera, consultar/cancelar por RPC),
               utils.ts (disponibilidade, conflitos, datas, moeda, CSV)
 supabase/     vitta.sql (tabelas vitta_* + RLS + seed demo, aditivo)
 ```
@@ -94,24 +108,23 @@ npm run start
    `settings.whatsapp`) para o número comercial que deve receber os testes
    dos visitantes do portfólio.
 
-## Banco de dados (Supabase) — o que falta ligar
+## Banco de dados (Supabase) — estado e o que falta ligar
 
-1. **Rodar `supabase/vitta.sql`** no SQL Editor do projeto (o mesmo do
-   Brasa; o script é aditivo, só cria tabelas `vitta_*` e não toca nas
-   tabelas do outro sistema). Isso cria tratamentos, profissionais,
-   consultórios, pacientes, consultas, lista de espera, planos/orçamentos
-   (itens do odontograma em jsonb), recebíveis, recalls, convênios,
-   configurações, bloqueios e perfis, com RLS: leitura pública só de
-   tratamentos/profissionais/configurações; agendamento público com insert
-   controlado; paciente consulta/cancela a própria consulta por RPC com
-   código + telefone; dado clínico/financeiro só para equipe logada.
-   O seed do SQL é o conteúdo fictício atual, rotulado demonstrativo.
-2. **Supabase Auth** para a equipe (recepção/dentista/admin em
+Já ligado: `supabase/vitta.sql` foi rodado no projeto compartilhado com o
+Brasa (tabelas `vitta_*`, sem tocar nas do outro sistema); o site lê
+tratamentos/profissionais/configurações do banco e grava agendamento
+online, lista de espera e cancelamento (RPC código + telefone) — ver
+"Arquitetura da demonstração pública" acima.
+
+O que falta para 100%:
+
+1. **Supabase Auth** para a equipe (recepção/dentista/admin em
    `vitta_profiles`; perfil novo nasce `pendente` e o admin promove) e
    fechamento do admin demo aberto.
-3. **Escrita**: agendamento online gravando em `vitta_appointments`
-   (com disponibilidade/conflito validados no servidor), admin editando o
-   banco e agenda em tempo real (Realtime já previsto no SQL).
+2. **Admin gravando no banco**: pacientes, agenda da recepção, planos,
+   financeiro, recalls e catálogo editados pela equipe logada, com a
+   agenda em tempo real (Realtime já previsto no SQL) e disponibilidade
+   validada no servidor também para encaixes da recepção.
 
 > **LGPD**: enquanto a demo pública estiver aberta, **não insira paciente
 > real** — nem no site, nem no banco. Dado de saúde só entra com login da

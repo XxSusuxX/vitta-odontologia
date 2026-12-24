@@ -117,6 +117,8 @@ export interface Appointment {
   reason: string;
   preConsult: PreConsult | null;
   createdAt: string;
+  /** true quando o agendamento online foi gravado no Supabase (vitta_appointments). */
+  savedOnline?: boolean;
 }
 
 export interface Block {

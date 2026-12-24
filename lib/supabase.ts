@@ -6,9 +6,10 @@ import type { Professional, Settings, Treatment } from "./types";
  * (vitta_treatments, vitta_professionals, vitta_settings…) para não tocar
  * nas tabelas do outro sistema (products/categories/orders de salgados).
  *
- * Somente leitura nesta fase: busca tratamentos, profissionais e
- * configurações e substitui o seed quando houver dados. Agendamento e
- * escrita do admin exigem rodar `supabase/vitta.sql` + Supabase Auth.
+ * Leitura pública: busca tratamentos, profissionais e configurações e
+ * substitui o seed quando houver dados. A escrita pública controlada
+ * (agendamento online, lista de espera, consultar/cancelar por RPC) fica em
+ * lib/supabase-booking.ts; escrita do admin ainda exige Supabase Auth.
  *
  * A publishable key é pública por design (a proteção é o RLS no banco),
  * por isso URL e chave ficam como padrão no código, igual ao Brasa.
